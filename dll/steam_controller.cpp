@@ -213,6 +213,476 @@ void Steam_Controller::steam_run_every_runcb(void *object)
     steam_controller->RunCallbacks();
 }
 
+// Origins: what a game shows for a binding ("Press A", a Cross glyph). The emulator reads an XInput pad, but reports the
+// controller type settings name ([app::controller] type), and the origins, names and translations follow that type.
+// Each family's origin for the same physical control, in kOriginKeys order (the order of EXboxOrigin, then the d-pad as
+// a whole). Face buttons go by position, as Steam does: the bottom one is A, Cross, or B on a Switch controller.
+constexpr int kOriginKeys = 29;
+constexpr int kOriginFamilies = 5;
+static const EInputActionOrigin kInputOrigins[kOriginFamilies][kOriginKeys] = {
+    { // XBox360
+        k_EInputActionOrigin_XBox360_A,
+        k_EInputActionOrigin_XBox360_B,
+        k_EInputActionOrigin_XBox360_X,
+        k_EInputActionOrigin_XBox360_Y,
+        k_EInputActionOrigin_XBox360_LeftBumper,
+        k_EInputActionOrigin_XBox360_RightBumper,
+        k_EInputActionOrigin_XBox360_Start,
+        k_EInputActionOrigin_XBox360_Back,
+        k_EInputActionOrigin_XBox360_LeftTrigger_Pull,
+        k_EInputActionOrigin_XBox360_LeftTrigger_Click,
+        k_EInputActionOrigin_XBox360_RightTrigger_Pull,
+        k_EInputActionOrigin_XBox360_RightTrigger_Click,
+        k_EInputActionOrigin_XBox360_LeftStick_Move,
+        k_EInputActionOrigin_XBox360_LeftStick_Click,
+        k_EInputActionOrigin_XBox360_LeftStick_DPadNorth,
+        k_EInputActionOrigin_XBox360_LeftStick_DPadSouth,
+        k_EInputActionOrigin_XBox360_LeftStick_DPadWest,
+        k_EInputActionOrigin_XBox360_LeftStick_DPadEast,
+        k_EInputActionOrigin_XBox360_RightStick_Move,
+        k_EInputActionOrigin_XBox360_RightStick_Click,
+        k_EInputActionOrigin_XBox360_RightStick_DPadNorth,
+        k_EInputActionOrigin_XBox360_RightStick_DPadSouth,
+        k_EInputActionOrigin_XBox360_RightStick_DPadWest,
+        k_EInputActionOrigin_XBox360_RightStick_DPadEast,
+        k_EInputActionOrigin_XBox360_DPad_North,
+        k_EInputActionOrigin_XBox360_DPad_South,
+        k_EInputActionOrigin_XBox360_DPad_West,
+        k_EInputActionOrigin_XBox360_DPad_East,
+        k_EInputActionOrigin_XBox360_DPad_Move,
+    },
+    { // XBoxOne
+        k_EInputActionOrigin_XBoxOne_A,
+        k_EInputActionOrigin_XBoxOne_B,
+        k_EInputActionOrigin_XBoxOne_X,
+        k_EInputActionOrigin_XBoxOne_Y,
+        k_EInputActionOrigin_XBoxOne_LeftBumper,
+        k_EInputActionOrigin_XBoxOne_RightBumper,
+        k_EInputActionOrigin_XBoxOne_Menu,
+        k_EInputActionOrigin_XBoxOne_View,
+        k_EInputActionOrigin_XBoxOne_LeftTrigger_Pull,
+        k_EInputActionOrigin_XBoxOne_LeftTrigger_Click,
+        k_EInputActionOrigin_XBoxOne_RightTrigger_Pull,
+        k_EInputActionOrigin_XBoxOne_RightTrigger_Click,
+        k_EInputActionOrigin_XBoxOne_LeftStick_Move,
+        k_EInputActionOrigin_XBoxOne_LeftStick_Click,
+        k_EInputActionOrigin_XBoxOne_LeftStick_DPadNorth,
+        k_EInputActionOrigin_XBoxOne_LeftStick_DPadSouth,
+        k_EInputActionOrigin_XBoxOne_LeftStick_DPadWest,
+        k_EInputActionOrigin_XBoxOne_LeftStick_DPadEast,
+        k_EInputActionOrigin_XBoxOne_RightStick_Move,
+        k_EInputActionOrigin_XBoxOne_RightStick_Click,
+        k_EInputActionOrigin_XBoxOne_RightStick_DPadNorth,
+        k_EInputActionOrigin_XBoxOne_RightStick_DPadSouth,
+        k_EInputActionOrigin_XBoxOne_RightStick_DPadWest,
+        k_EInputActionOrigin_XBoxOne_RightStick_DPadEast,
+        k_EInputActionOrigin_XBoxOne_DPad_North,
+        k_EInputActionOrigin_XBoxOne_DPad_South,
+        k_EInputActionOrigin_XBoxOne_DPad_West,
+        k_EInputActionOrigin_XBoxOne_DPad_East,
+        k_EInputActionOrigin_XBoxOne_DPad_Move,
+    },
+    { // PS4
+        k_EInputActionOrigin_PS4_X,
+        k_EInputActionOrigin_PS4_Circle,
+        k_EInputActionOrigin_PS4_Square,
+        k_EInputActionOrigin_PS4_Triangle,
+        k_EInputActionOrigin_PS4_LeftBumper,
+        k_EInputActionOrigin_PS4_RightBumper,
+        k_EInputActionOrigin_PS4_Options,
+        k_EInputActionOrigin_PS4_Share,
+        k_EInputActionOrigin_PS4_LeftTrigger_Pull,
+        k_EInputActionOrigin_PS4_LeftTrigger_Click,
+        k_EInputActionOrigin_PS4_RightTrigger_Pull,
+        k_EInputActionOrigin_PS4_RightTrigger_Click,
+        k_EInputActionOrigin_PS4_LeftStick_Move,
+        k_EInputActionOrigin_PS4_LeftStick_Click,
+        k_EInputActionOrigin_PS4_LeftStick_DPadNorth,
+        k_EInputActionOrigin_PS4_LeftStick_DPadSouth,
+        k_EInputActionOrigin_PS4_LeftStick_DPadWest,
+        k_EInputActionOrigin_PS4_LeftStick_DPadEast,
+        k_EInputActionOrigin_PS4_RightStick_Move,
+        k_EInputActionOrigin_PS4_RightStick_Click,
+        k_EInputActionOrigin_PS4_RightStick_DPadNorth,
+        k_EInputActionOrigin_PS4_RightStick_DPadSouth,
+        k_EInputActionOrigin_PS4_RightStick_DPadWest,
+        k_EInputActionOrigin_PS4_RightStick_DPadEast,
+        k_EInputActionOrigin_PS4_DPad_North,
+        k_EInputActionOrigin_PS4_DPad_South,
+        k_EInputActionOrigin_PS4_DPad_West,
+        k_EInputActionOrigin_PS4_DPad_East,
+        k_EInputActionOrigin_PS4_DPad_Move,
+    },
+    { // PS5
+        k_EInputActionOrigin_PS5_X,
+        k_EInputActionOrigin_PS5_Circle,
+        k_EInputActionOrigin_PS5_Square,
+        k_EInputActionOrigin_PS5_Triangle,
+        k_EInputActionOrigin_PS5_LeftBumper,
+        k_EInputActionOrigin_PS5_RightBumper,
+        k_EInputActionOrigin_PS5_Option,
+        k_EInputActionOrigin_PS5_Create,
+        k_EInputActionOrigin_PS5_LeftTrigger_Pull,
+        k_EInputActionOrigin_PS5_LeftTrigger_Click,
+        k_EInputActionOrigin_PS5_RightTrigger_Pull,
+        k_EInputActionOrigin_PS5_RightTrigger_Click,
+        k_EInputActionOrigin_PS5_LeftStick_Move,
+        k_EInputActionOrigin_PS5_LeftStick_Click,
+        k_EInputActionOrigin_PS5_LeftStick_DPadNorth,
+        k_EInputActionOrigin_PS5_LeftStick_DPadSouth,
+        k_EInputActionOrigin_PS5_LeftStick_DPadWest,
+        k_EInputActionOrigin_PS5_LeftStick_DPadEast,
+        k_EInputActionOrigin_PS5_RightStick_Move,
+        k_EInputActionOrigin_PS5_RightStick_Click,
+        k_EInputActionOrigin_PS5_RightStick_DPadNorth,
+        k_EInputActionOrigin_PS5_RightStick_DPadSouth,
+        k_EInputActionOrigin_PS5_RightStick_DPadWest,
+        k_EInputActionOrigin_PS5_RightStick_DPadEast,
+        k_EInputActionOrigin_PS5_DPad_North,
+        k_EInputActionOrigin_PS5_DPad_South,
+        k_EInputActionOrigin_PS5_DPad_West,
+        k_EInputActionOrigin_PS5_DPad_East,
+        k_EInputActionOrigin_PS5_DPad_Move,
+    },
+    { // Switch
+        k_EInputActionOrigin_Switch_B,
+        k_EInputActionOrigin_Switch_A,
+        k_EInputActionOrigin_Switch_Y,
+        k_EInputActionOrigin_Switch_X,
+        k_EInputActionOrigin_Switch_LeftBumper,
+        k_EInputActionOrigin_Switch_RightBumper,
+        k_EInputActionOrigin_Switch_Plus,
+        k_EInputActionOrigin_Switch_Minus,
+        k_EInputActionOrigin_Switch_LeftTrigger_Pull,
+        k_EInputActionOrigin_Switch_LeftTrigger_Click,
+        k_EInputActionOrigin_Switch_RightTrigger_Pull,
+        k_EInputActionOrigin_Switch_RightTrigger_Click,
+        k_EInputActionOrigin_Switch_LeftStick_Move,
+        k_EInputActionOrigin_Switch_LeftStick_Click,
+        k_EInputActionOrigin_Switch_LeftStick_DPadNorth,
+        k_EInputActionOrigin_Switch_LeftStick_DPadSouth,
+        k_EInputActionOrigin_Switch_LeftStick_DPadWest,
+        k_EInputActionOrigin_Switch_LeftStick_DPadEast,
+        k_EInputActionOrigin_Switch_RightStick_Move,
+        k_EInputActionOrigin_Switch_RightStick_Click,
+        k_EInputActionOrigin_Switch_RightStick_DPadNorth,
+        k_EInputActionOrigin_Switch_RightStick_DPadSouth,
+        k_EInputActionOrigin_Switch_RightStick_DPadWest,
+        k_EInputActionOrigin_Switch_RightStick_DPadEast,
+        k_EInputActionOrigin_Switch_DPad_North,
+        k_EInputActionOrigin_Switch_DPad_South,
+        k_EInputActionOrigin_Switch_DPad_West,
+        k_EInputActionOrigin_Switch_DPad_East,
+        k_EInputActionOrigin_Switch_DPad_Move,
+    },
+};
+static const EControllerActionOrigin kControllerOrigins[kOriginFamilies][kOriginKeys] = {
+    { // XBox360
+        k_EControllerActionOrigin_XBox360_A,
+        k_EControllerActionOrigin_XBox360_B,
+        k_EControllerActionOrigin_XBox360_X,
+        k_EControllerActionOrigin_XBox360_Y,
+        k_EControllerActionOrigin_XBox360_LeftBumper,
+        k_EControllerActionOrigin_XBox360_RightBumper,
+        k_EControllerActionOrigin_XBox360_Start,
+        k_EControllerActionOrigin_XBox360_Back,
+        k_EControllerActionOrigin_XBox360_LeftTrigger_Pull,
+        k_EControllerActionOrigin_XBox360_LeftTrigger_Click,
+        k_EControllerActionOrigin_XBox360_RightTrigger_Pull,
+        k_EControllerActionOrigin_XBox360_RightTrigger_Click,
+        k_EControllerActionOrigin_XBox360_LeftStick_Move,
+        k_EControllerActionOrigin_XBox360_LeftStick_Click,
+        k_EControllerActionOrigin_XBox360_LeftStick_DPadNorth,
+        k_EControllerActionOrigin_XBox360_LeftStick_DPadSouth,
+        k_EControllerActionOrigin_XBox360_LeftStick_DPadWest,
+        k_EControllerActionOrigin_XBox360_LeftStick_DPadEast,
+        k_EControllerActionOrigin_XBox360_RightStick_Move,
+        k_EControllerActionOrigin_XBox360_RightStick_Click,
+        k_EControllerActionOrigin_XBox360_RightStick_DPadNorth,
+        k_EControllerActionOrigin_XBox360_RightStick_DPadSouth,
+        k_EControllerActionOrigin_XBox360_RightStick_DPadWest,
+        k_EControllerActionOrigin_XBox360_RightStick_DPadEast,
+        k_EControllerActionOrigin_XBox360_DPad_North,
+        k_EControllerActionOrigin_XBox360_DPad_South,
+        k_EControllerActionOrigin_XBox360_DPad_West,
+        k_EControllerActionOrigin_XBox360_DPad_East,
+        k_EControllerActionOrigin_XBox360_DPad_Move,
+    },
+    { // XBoxOne
+        k_EControllerActionOrigin_XBoxOne_A,
+        k_EControllerActionOrigin_XBoxOne_B,
+        k_EControllerActionOrigin_XBoxOne_X,
+        k_EControllerActionOrigin_XBoxOne_Y,
+        k_EControllerActionOrigin_XBoxOne_LeftBumper,
+        k_EControllerActionOrigin_XBoxOne_RightBumper,
+        k_EControllerActionOrigin_XBoxOne_Menu,
+        k_EControllerActionOrigin_XBoxOne_View,
+        k_EControllerActionOrigin_XBoxOne_LeftTrigger_Pull,
+        k_EControllerActionOrigin_XBoxOne_LeftTrigger_Click,
+        k_EControllerActionOrigin_XBoxOne_RightTrigger_Pull,
+        k_EControllerActionOrigin_XBoxOne_RightTrigger_Click,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_Move,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_Click,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_DPadNorth,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_DPadSouth,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_DPadWest,
+        k_EControllerActionOrigin_XBoxOne_LeftStick_DPadEast,
+        k_EControllerActionOrigin_XBoxOne_RightStick_Move,
+        k_EControllerActionOrigin_XBoxOne_RightStick_Click,
+        k_EControllerActionOrigin_XBoxOne_RightStick_DPadNorth,
+        k_EControllerActionOrigin_XBoxOne_RightStick_DPadSouth,
+        k_EControllerActionOrigin_XBoxOne_RightStick_DPadWest,
+        k_EControllerActionOrigin_XBoxOne_RightStick_DPadEast,
+        k_EControllerActionOrigin_XBoxOne_DPad_North,
+        k_EControllerActionOrigin_XBoxOne_DPad_South,
+        k_EControllerActionOrigin_XBoxOne_DPad_West,
+        k_EControllerActionOrigin_XBoxOne_DPad_East,
+        k_EControllerActionOrigin_XBoxOne_DPad_Move,
+    },
+    { // PS4
+        k_EControllerActionOrigin_PS4_X,
+        k_EControllerActionOrigin_PS4_Circle,
+        k_EControllerActionOrigin_PS4_Square,
+        k_EControllerActionOrigin_PS4_Triangle,
+        k_EControllerActionOrigin_PS4_LeftBumper,
+        k_EControllerActionOrigin_PS4_RightBumper,
+        k_EControllerActionOrigin_PS4_Options,
+        k_EControllerActionOrigin_PS4_Share,
+        k_EControllerActionOrigin_PS4_LeftTrigger_Pull,
+        k_EControllerActionOrigin_PS4_LeftTrigger_Click,
+        k_EControllerActionOrigin_PS4_RightTrigger_Pull,
+        k_EControllerActionOrigin_PS4_RightTrigger_Click,
+        k_EControllerActionOrigin_PS4_LeftStick_Move,
+        k_EControllerActionOrigin_PS4_LeftStick_Click,
+        k_EControllerActionOrigin_PS4_LeftStick_DPadNorth,
+        k_EControllerActionOrigin_PS4_LeftStick_DPadSouth,
+        k_EControllerActionOrigin_PS4_LeftStick_DPadWest,
+        k_EControllerActionOrigin_PS4_LeftStick_DPadEast,
+        k_EControllerActionOrigin_PS4_RightStick_Move,
+        k_EControllerActionOrigin_PS4_RightStick_Click,
+        k_EControllerActionOrigin_PS4_RightStick_DPadNorth,
+        k_EControllerActionOrigin_PS4_RightStick_DPadSouth,
+        k_EControllerActionOrigin_PS4_RightStick_DPadWest,
+        k_EControllerActionOrigin_PS4_RightStick_DPadEast,
+        k_EControllerActionOrigin_PS4_DPad_North,
+        k_EControllerActionOrigin_PS4_DPad_South,
+        k_EControllerActionOrigin_PS4_DPad_West,
+        k_EControllerActionOrigin_PS4_DPad_East,
+        k_EControllerActionOrigin_PS4_DPad_Move,
+    },
+    { // PS5
+        k_EControllerActionOrigin_PS5_X,
+        k_EControllerActionOrigin_PS5_Circle,
+        k_EControllerActionOrigin_PS5_Square,
+        k_EControllerActionOrigin_PS5_Triangle,
+        k_EControllerActionOrigin_PS5_LeftBumper,
+        k_EControllerActionOrigin_PS5_RightBumper,
+        k_EControllerActionOrigin_PS5_Option,
+        k_EControllerActionOrigin_PS5_Create,
+        k_EControllerActionOrigin_PS5_LeftTrigger_Pull,
+        k_EControllerActionOrigin_PS5_LeftTrigger_Click,
+        k_EControllerActionOrigin_PS5_RightTrigger_Pull,
+        k_EControllerActionOrigin_PS5_RightTrigger_Click,
+        k_EControllerActionOrigin_PS5_LeftStick_Move,
+        k_EControllerActionOrigin_PS5_LeftStick_Click,
+        k_EControllerActionOrigin_PS5_LeftStick_DPadNorth,
+        k_EControllerActionOrigin_PS5_LeftStick_DPadSouth,
+        k_EControllerActionOrigin_PS5_LeftStick_DPadWest,
+        k_EControllerActionOrigin_PS5_LeftStick_DPadEast,
+        k_EControllerActionOrigin_PS5_RightStick_Move,
+        k_EControllerActionOrigin_PS5_RightStick_Click,
+        k_EControllerActionOrigin_PS5_RightStick_DPadNorth,
+        k_EControllerActionOrigin_PS5_RightStick_DPadSouth,
+        k_EControllerActionOrigin_PS5_RightStick_DPadWest,
+        k_EControllerActionOrigin_PS5_RightStick_DPadEast,
+        k_EControllerActionOrigin_PS5_DPad_North,
+        k_EControllerActionOrigin_PS5_DPad_South,
+        k_EControllerActionOrigin_PS5_DPad_West,
+        k_EControllerActionOrigin_PS5_DPad_East,
+        k_EControllerActionOrigin_PS5_DPad_Move,
+    },
+    { // Switch
+        k_EControllerActionOrigin_Switch_B,
+        k_EControllerActionOrigin_Switch_A,
+        k_EControllerActionOrigin_Switch_Y,
+        k_EControllerActionOrigin_Switch_X,
+        k_EControllerActionOrigin_Switch_LeftBumper,
+        k_EControllerActionOrigin_Switch_RightBumper,
+        k_EControllerActionOrigin_Switch_Plus,
+        k_EControllerActionOrigin_Switch_Minus,
+        k_EControllerActionOrigin_Switch_LeftTrigger_Pull,
+        k_EControllerActionOrigin_Switch_LeftTrigger_Click,
+        k_EControllerActionOrigin_Switch_RightTrigger_Pull,
+        k_EControllerActionOrigin_Switch_RightTrigger_Click,
+        k_EControllerActionOrigin_Switch_LeftStick_Move,
+        k_EControllerActionOrigin_Switch_LeftStick_Click,
+        k_EControllerActionOrigin_Switch_LeftStick_DPadNorth,
+        k_EControllerActionOrigin_Switch_LeftStick_DPadSouth,
+        k_EControllerActionOrigin_Switch_LeftStick_DPadWest,
+        k_EControllerActionOrigin_Switch_LeftStick_DPadEast,
+        k_EControllerActionOrigin_Switch_RightStick_Move,
+        k_EControllerActionOrigin_Switch_RightStick_Click,
+        k_EControllerActionOrigin_Switch_RightStick_DPadNorth,
+        k_EControllerActionOrigin_Switch_RightStick_DPadSouth,
+        k_EControllerActionOrigin_Switch_RightStick_DPadWest,
+        k_EControllerActionOrigin_Switch_RightStick_DPadEast,
+        k_EControllerActionOrigin_Switch_DPad_North,
+        k_EControllerActionOrigin_Switch_DPad_South,
+        k_EControllerActionOrigin_Switch_DPad_West,
+        k_EControllerActionOrigin_Switch_DPad_East,
+        k_EControllerActionOrigin_Switch_DPad_Move,
+    },
+};
+
+// English names, as Steam's English client words them, in kOriginKeys order.
+static const char *const kOriginNames[kOriginFamilies][kOriginKeys] = {
+    { "A Button", "B Button", "X Button", "Y Button", "Left Bumper", "Right Bumper", "Start", "Back",
+      "Left Trigger", "Left Trigger Click", "Right Trigger", "Right Trigger Click",
+      "Left Stick", "Left Stick Click", "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right",
+      "Right Stick", "Right Stick Click", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right",
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "D-Pad" },
+    { "A Button", "B Button", "X Button", "Y Button", "Left Bumper", "Right Bumper", "Menu", "View",
+      "Left Trigger", "Left Trigger Click", "Right Trigger", "Right Trigger Click",
+      "Left Stick", "Left Stick Click", "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right",
+      "Right Stick", "Right Stick Click", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right",
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "D-Pad" },
+    { "Cross", "Circle", "Square", "Triangle", "L1", "R1", "Options", "Share",
+      "L2", "L2 Click", "R2", "R2 Click",
+      "Left Stick", "L3", "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right",
+      "Right Stick", "R3", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right",
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "D-Pad" },
+    { "Cross", "Circle", "Square", "Triangle", "L1", "R1", "Options", "Create",
+      "L2", "L2 Click", "R2", "R2 Click",
+      "Left Stick", "L3", "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right",
+      "Right Stick", "R3", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right",
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "D-Pad" },
+    { "B Button", "A Button", "Y Button", "X Button", "L", "R", "+", "-",
+      "ZL", "ZL Click", "ZR", "ZR Click",
+      "Left Stick", "Left Stick Click", "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right",
+      "Right Stick", "Right Stick Click", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right",
+      "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "D-Pad" },
+};
+
+enum OriginKey {
+    ORIGIN_A, ORIGIN_B, ORIGIN_X, ORIGIN_Y, ORIGIN_LB, ORIGIN_RB, ORIGIN_START, ORIGIN_BACK,
+    ORIGIN_LT_PULL, ORIGIN_LT_CLICK, ORIGIN_RT_PULL, ORIGIN_RT_CLICK,
+    ORIGIN_LS_MOVE, ORIGIN_LS_CLICK, ORIGIN_LS_N, ORIGIN_LS_S, ORIGIN_LS_W, ORIGIN_LS_E,
+    ORIGIN_RS_MOVE, ORIGIN_RS_CLICK, ORIGIN_RS_N, ORIGIN_RS_S, ORIGIN_RS_W, ORIGIN_RS_E,
+    ORIGIN_DPAD_N, ORIGIN_DPAD_S, ORIGIN_DPAD_W, ORIGIN_DPAD_E, ORIGIN_DPAD_MOVE,
+};
+
+// The row of a controller type; -1 for a type with no origins here (the Steam Controller, a generic pad).
+static int origin_family(ESteamInputType type)
+{
+    switch (type) {
+        case k_ESteamInputType_XBox360Controller: return 0;
+        case k_ESteamInputType_XBoxOneController: return 1;
+        case k_ESteamInputType_PS3Controller: // uses PS4 origins
+        case k_ESteamInputType_PS4Controller: return 2;
+        case k_ESteamInputType_PS5Controller: return 3;
+        case k_ESteamInputType_SwitchProController: return 4;
+        default: return -1;
+    }
+}
+
+static int origin_key(EInputActionOrigin origin, int *family = nullptr)
+{
+    for (int f = 0; f < kOriginFamilies; ++f) {
+        for (int k = 0; k < kOriginKeys; ++k) {
+            if (kInputOrigins[f][k] == origin) {
+                if (family) *family = f;
+                return k;
+            }
+        }
+    }
+    return -1;
+}
+
+static int origin_key(EControllerActionOrigin origin, int *family = nullptr)
+{
+    for (int f = 0; f < kOriginFamilies; ++f) {
+        for (int k = 0; k < kOriginKeys; ++k) {
+            if (kControllerOrigins[f][k] == origin) {
+                if (family) *family = f;
+                return k;
+            }
+        }
+    }
+    return -1;
+}
+
+static EInputActionOrigin input_origin(int family, int key)
+{
+    if (family < 0 || key < 0) return k_EInputActionOrigin_None;
+    return kInputOrigins[family][key];
+}
+
+static EControllerActionOrigin controller_origin(int family, int key)
+{
+    if (family < 0 || key < 0) return k_EControllerActionOrigin_None;
+    return kControllerOrigins[family][key];
+}
+
+// The control an emulator button (a BUTTON_* or an analog source) is; -1 for none.
+static int button_origin_key(int button)
+{
+    switch (button) {
+        case BUTTON_A: return ORIGIN_A;
+        case BUTTON_B: return ORIGIN_B;
+        case BUTTON_X: return ORIGIN_X;
+        case BUTTON_Y: return ORIGIN_Y;
+        case BUTTON_LEFT_SHOULDER: return ORIGIN_LB;
+        case BUTTON_RIGHT_SHOULDER: return ORIGIN_RB;
+        case BUTTON_START: return ORIGIN_START;
+        case BUTTON_BACK: return ORIGIN_BACK;
+        case BUTTON_LTRIGGER: return ORIGIN_LT_CLICK;
+        case BUTTON_RTRIGGER: return ORIGIN_RT_CLICK;
+        case BUTTON_LEFT_THUMB: return ORIGIN_LS_CLICK;
+        case BUTTON_RIGHT_THUMB: return ORIGIN_RS_CLICK;
+        case BUTTON_STICK_LEFT_UP: return ORIGIN_LS_N;
+        case BUTTON_STICK_LEFT_DOWN: return ORIGIN_LS_S;
+        case BUTTON_STICK_LEFT_LEFT: return ORIGIN_LS_W;
+        case BUTTON_STICK_LEFT_RIGHT: return ORIGIN_LS_E;
+        case BUTTON_STICK_RIGHT_UP: return ORIGIN_RS_N;
+        case BUTTON_STICK_RIGHT_DOWN: return ORIGIN_RS_S;
+        case BUTTON_STICK_RIGHT_LEFT: return ORIGIN_RS_W;
+        case BUTTON_STICK_RIGHT_RIGHT: return ORIGIN_RS_E;
+        case BUTTON_DPAD_UP: return ORIGIN_DPAD_N;
+        case BUTTON_DPAD_DOWN: return ORIGIN_DPAD_S;
+        case BUTTON_DPAD_LEFT: return ORIGIN_DPAD_W;
+        case BUTTON_DPAD_RIGHT: return ORIGIN_DPAD_E;
+        default: return -1;
+    }
+}
+
+static int analog_origin_key(int source)
+{
+    switch (source) {
+        case TRIGGER_LEFT: return ORIGIN_LT_PULL;
+        case TRIGGER_RIGHT: return ORIGIN_RT_PULL;
+        case STICK_LEFT + JOY_ID_START: return ORIGIN_LS_MOVE;
+        case STICK_RIGHT + JOY_ID_START: return ORIGIN_RS_MOVE;
+        case STICK_DPAD + JOY_ID_START: return ORIGIN_DPAD_MOVE;
+        default: return -1;
+    }
+}
+
+// The controller type the emulator reports: settings' [app::controller] type, else an Xbox 360 controller.
+static ESteamInputType reported_input_type(const class Settings *settings)
+{
+    const std::string &type = settings->controller_settings.controller_type_override;
+    // Playstation
+    if (type == "PS3") return k_ESteamInputType_PS3Controller;
+    if (type == "PS4") return k_ESteamInputType_PS4Controller;
+    if (type == "PS5") return k_ESteamInputType_PS5Controller;
+    // Xbox
+    if (type == "XBOX360") return k_ESteamInputType_XBox360Controller;
+    if (type == "XBOXONE") return k_ESteamInputType_XBoxOneController;
+    // Nintendo
+    if (type == "SWITCH") return k_ESteamInputType_SwitchProController;
+    return k_ESteamInputType_XBox360Controller;
+}
+
 Steam_Controller::Steam_Controller(class Settings *settings, class SteamCallResults *callback_results, class SteamCallBacks *callbacks, class RunEveryRunCB *run_every_runcb)
 {
     this->settings = settings;
@@ -637,7 +1107,9 @@ int Steam_Controller::GetDigitalActionOrigins( ControllerHandle_t controllerHand
     EInputActionOrigin origins[STEAM_CONTROLLER_MAX_ORIGINS];
     int ret = GetDigitalActionOrigins(controllerHandle, actionSetHandle, digitalActionHandle, origins );
     for (int i = 0; i < ret; ++i) {
-        originsOut[i] = (EControllerActionOrigin)(origins[i] - ((long)k_EInputActionOrigin_XBox360_A - (long)k_EControllerActionOrigin_XBox360_A));
+        int family = -1;
+        const int key = origin_key(origins[i], &family);
+        originsOut[i] = controller_origin(family, key);
     }
 
     return ret;
@@ -655,90 +1127,11 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
     auto a = map->second.active_digital.find(digitalActionHandle);
     if (a == map->second.active_digital.end()) return 0;
 
+    const int family = origin_family(reported_input_type(settings));
     int count = 0;
     for (auto button: a->second) {
-        switch (button) {
-            case BUTTON_A:
-                originsOut[count] = k_EInputActionOrigin_XBox360_A;
-                break;
-            case BUTTON_B:
-                originsOut[count] = k_EInputActionOrigin_XBox360_B;
-                break;
-            case BUTTON_X:
-                originsOut[count] = k_EInputActionOrigin_XBox360_X;
-                break;
-            case BUTTON_Y:
-                originsOut[count] = k_EInputActionOrigin_XBox360_Y;
-                break;
-            case BUTTON_LEFT_SHOULDER:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftBumper;
-                break;
-            case BUTTON_RIGHT_SHOULDER:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightBumper;
-                break;
-            case BUTTON_START:
-                originsOut[count] = k_EInputActionOrigin_XBox360_Start;
-                break;
-            case BUTTON_BACK:
-                originsOut[count] = k_EInputActionOrigin_XBox360_Back;
-                break;
-            case BUTTON_LTRIGGER:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftTrigger_Click;
-                break;
-            case BUTTON_RTRIGGER:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightTrigger_Click;
-                break;
-            case BUTTON_LEFT_THUMB:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_Click;
-                break;
-            case BUTTON_RIGHT_THUMB:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_Click;
-                break;
-
-            case BUTTON_STICK_LEFT_UP:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_DPadNorth;
-                break;
-            case BUTTON_STICK_LEFT_DOWN:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_DPadSouth;
-                break;
-            case BUTTON_STICK_LEFT_LEFT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_DPadWest;
-                break;
-            case BUTTON_STICK_LEFT_RIGHT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_DPadEast;
-                break;
-
-            case BUTTON_STICK_RIGHT_UP:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_DPadNorth;
-                break;
-            case BUTTON_STICK_RIGHT_DOWN:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_DPadSouth;
-                break;
-            case BUTTON_STICK_RIGHT_LEFT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_DPadWest;
-                break;
-            case BUTTON_STICK_RIGHT_RIGHT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_DPadEast;
-                break;
-
-            case BUTTON_DPAD_UP:
-                originsOut[count] = k_EInputActionOrigin_XBox360_DPad_North;
-                break;
-            case BUTTON_DPAD_DOWN:
-                originsOut[count] = k_EInputActionOrigin_XBox360_DPad_South;
-                break;
-            case BUTTON_DPAD_LEFT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_DPad_West;
-                break;
-            case BUTTON_DPAD_RIGHT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_DPad_East;
-                break;
-
-            default:
-                originsOut[count] = k_EInputActionOrigin_None;
-                break;
-        }
-
+        originsOut[count] = input_origin(family, button_origin_key(button));
+        PRINT_DEBUG("origin %d for button %d", (int)originsOut[count], button);
         ++count;
         if (count >= STEAM_INPUT_MAX_ORIGINS) {
             break;
@@ -831,7 +1224,9 @@ int Steam_Controller::GetAnalogActionOrigins( ControllerHandle_t controllerHandl
     EInputActionOrigin origins[STEAM_CONTROLLER_MAX_ORIGINS];
     int ret = GetAnalogActionOrigins(controllerHandle, actionSetHandle, analogActionHandle, origins );
     for (int i = 0; i < ret; ++i) {
-        originsOut[i] = (EControllerActionOrigin)(origins[i] - ((long)k_EInputActionOrigin_XBox360_A - (long)k_EControllerActionOrigin_XBox360_A));
+        int family = -1;
+        const int key = origin_key(origins[i], &family);
+        originsOut[i] = controller_origin(family, key);
     }
 
     return ret;
@@ -849,29 +1244,11 @@ int Steam_Controller::GetAnalogActionOrigins( InputHandle_t inputHandle, InputAc
     auto a = map->second.active_analog.find(analogActionHandle);
     if (a == map->second.active_analog.end()) return 0;
 
+    const int family = origin_family(reported_input_type(settings));
     int count = 0;
     for (auto b: a->second.first) {
-        switch (b) {
-            case TRIGGER_LEFT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftTrigger_Pull;
-                break;
-            case TRIGGER_RIGHT:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightTrigger_Pull;
-                break;
-            case STICK_LEFT + JOY_ID_START:
-                originsOut[count] = k_EInputActionOrigin_XBox360_LeftStick_Move;
-                break;
-            case STICK_RIGHT + JOY_ID_START:
-                originsOut[count] = k_EInputActionOrigin_XBox360_RightStick_Move;
-                break;
-            case STICK_DPAD + JOY_ID_START:
-                originsOut[count] = k_EInputActionOrigin_XBox360_DPad_Move;
-                break;
-            default:
-                originsOut[count] = k_EInputActionOrigin_None;
-                break;
-        }
-
+        originsOut[count] = input_origin(family, analog_origin_key(b));
+        PRINT_DEBUG("origin %d for source %d", (int)originsOut[count], b);
         ++count;
         if (count >= STEAM_INPUT_MAX_ORIGINS) {
             break;
@@ -1016,14 +1393,20 @@ bool Steam_Controller::ShowAnalogActionOrigins( ControllerHandle_t controllerHan
 // Returns a localized string (from Steam's language setting) for the specified origin
 const char* Steam_Controller::GetStringForActionOrigin( EControllerActionOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return "Button String";
+    PRINT_DEBUG("%d", (int)eOrigin);
+    int family = -1;
+    const int key = origin_key(eOrigin, &family);
+    if (key < 0) return "";
+    return kOriginNames[family][key];
 }
 
 const char* Steam_Controller::GetStringForActionOrigin( EInputActionOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return "Button String";
+    PRINT_DEBUG("%d", (int)eOrigin);
+    int family = -1;
+    const int key = origin_key(eOrigin, &family);
+    if (key < 0) return "";
+    return kOriginNames[family][key];
 }
 
 // Returns a localized string (from Steam's language setting) for the user-facing action name corresponding to the specified handle
@@ -1072,7 +1455,8 @@ const char* Steam_Controller::GetGlyphForActionOrigin( EControllerActionOrigin e
         steamcontroller_glyphs[k_EControllerActionOrigin_XBox360_DPad_Move] = dir + "xbox_button_dpad_move.png";
     }
 
-    auto glyph = steamcontroller_glyphs.find(eOrigin);
+    // Only Xbox 360 art is known: another controller's origin gets the picture of the same control.
+    auto glyph = steamcontroller_glyphs.find(controller_origin(0, origin_key(eOrigin)));
     if (glyph == steamcontroller_glyphs.end()) return "";
     return glyph->second.c_str();
 }
@@ -1114,7 +1498,8 @@ const char* Steam_Controller::GetGlyphForActionOrigin( EInputActionOrigin eOrigi
         //steaminput_glyphs[] = dir + "";
     }
 
-    auto glyph = steaminput_glyphs.find(eOrigin);
+    // Only Xbox 360 art is known: another controller's origin gets the picture of the same control.
+    auto glyph = steaminput_glyphs.find(input_origin(0, origin_key(eOrigin)));
     if (glyph == steaminput_glyphs.end()) return "";
     return glyph->second.c_str();
 }
@@ -1148,24 +1533,16 @@ ESteamInputType Steam_Controller::GetInputTypeForHandle( ControllerHandle_t cont
     PRINT_DEBUG("%llu", controllerHandle);
     auto controller = controllers.find(controllerHandle);
     if (controller == controllers.end()) return k_ESteamInputType_Unknown;
-    
-    // Playstation
-    if (settings->controller_settings.controller_type_override == "PS3") return k_ESteamInputType_PS3Controller;
-    if (settings->controller_settings.controller_type_override == "PS4") return k_ESteamInputType_PS4Controller;
-    if (settings->controller_settings.controller_type_override == "PS5") return k_ESteamInputType_PS5Controller;
-    // Xbox
-    if (settings->controller_settings.controller_type_override == "XBOX360") return k_ESteamInputType_XBox360Controller;
-    if (settings->controller_settings.controller_type_override == "XBOXONE") return k_ESteamInputType_XBoxOneController;
-    // Nintendo
-    if (settings->controller_settings.controller_type_override == "SWITCH") return k_ESteamInputType_SwitchProController;
 
-    return k_ESteamInputType_XBox360Controller;
+    return reported_input_type(settings);
 }
 
 const char* Steam_Controller::GetStringForXboxOrigin( EXboxOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return "";
+    PRINT_DEBUG("%d", (int)eOrigin);
+    // EXboxOrigin lists the controls in kOriginKeys order, without the d-pad as a whole.
+    if (eOrigin < 0 || eOrigin >= k_EXboxOrigin_Count || eOrigin >= kOriginKeys) return "";
+    return kOriginNames[1][eOrigin];
 }
 
 const char* Steam_Controller::GetGlyphForXboxOrigin( EXboxOrigin eOrigin )
@@ -1176,30 +1553,49 @@ const char* Steam_Controller::GetGlyphForXboxOrigin( EXboxOrigin eOrigin )
 
 EControllerActionOrigin Steam_Controller::GetActionOriginFromXboxOrigin_( ControllerHandle_t controllerHandle, EXboxOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return k_EControllerActionOrigin_None;
+    PRINT_DEBUG("%llu %d", controllerHandle, (int)eOrigin);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (controllers.find(controllerHandle) == controllers.end()) return k_EControllerActionOrigin_None;
+    if (eOrigin < 0 || eOrigin >= k_EXboxOrigin_Count || eOrigin >= kOriginKeys) return k_EControllerActionOrigin_None;
+    return controller_origin(origin_family(reported_input_type(settings)), eOrigin);
 }
 
 EInputActionOrigin Steam_Controller::GetActionOriginFromXboxOrigin( InputHandle_t inputHandle, EXboxOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return k_EInputActionOrigin_None;
+    PRINT_DEBUG("%llu %d", inputHandle, (int)eOrigin);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
+    if (controllers.find(inputHandle) == controllers.end()) return k_EInputActionOrigin_None;
+    if (eOrigin < 0 || eOrigin >= k_EXboxOrigin_Count || eOrigin >= kOriginKeys) return k_EInputActionOrigin_None;
+    return input_origin(origin_family(reported_input_type(settings)), eOrigin);
 }
 
 EControllerActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDestinationInputType, EControllerActionOrigin eSourceOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return k_EControllerActionOrigin_None;
+    PRINT_DEBUG("destination %d source %d", (int)eDestinationInputType, (int)eSourceOrigin);
+    int source_family = -1;
+    const int key = origin_key(eSourceOrigin, &source_family);
+    // Unknown: the closest controller the caller's SDK knows. A game on this older interface may predate the PS5
+    // values, so it gets PS4 ones.
+    if (eDestinationInputType == k_ESteamInputType_Unknown) {
+        if (source_family < 0) return eSourceOrigin;
+        return source_family == 3 ? controller_origin(2, key) : eSourceOrigin;
+    }
+    const int family = origin_family(eDestinationInputType);
+    // A control the table doesn't hold (a touchpad, gyro): none, as the emulator never reports one.
+    return controller_origin(family, key);
 }
 
 EInputActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDestinationInputType, EInputActionOrigin eSourceOrigin )
 {
-    PRINT_DEBUG("steaminput destinationinputtype %d sourceorigin %d", eDestinationInputType, eSourceOrigin );
- 
-    if (eDestinationInputType == k_ESteamInputType_XBox360Controller)
-        return eSourceOrigin;
- 
-    return k_EInputActionOrigin_None;
+    PRINT_DEBUG("destination %d source %d", (int)eDestinationInputType, (int)eSourceOrigin);
+    int source_family = -1;
+    const int key = origin_key(eSourceOrigin, &source_family);
+    // Unknown: the closest controller the caller's SDK knows. Every SteamInput interface this emulator serves knows the
+    // origin it was given, so it stays.
+    if (eDestinationInputType == k_ESteamInputType_Unknown) return eSourceOrigin;
+    const int family = origin_family(eDestinationInputType);
+    // A control the table doesn't hold (a touchpad, gyro): none, as the emulator never reports one.
+    return input_origin(family, key);
 }
 
 bool Steam_Controller::GetControllerBindingRevision( ControllerHandle_t controllerHandle, int *pMajor, int *pMinor )
