@@ -857,8 +857,13 @@ project "api_regular"
         common_files,
     }
     removefiles {
-        detours_files,
+        'libs/detours/uimports.cc',
     }
+    -- Linux common source files
+    filter { "system:not windows", }
+        removefiles {
+            detours_files,
+        }
     -- Windows common source files
     filter { "system:windows", }
         removefiles {

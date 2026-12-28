@@ -147,6 +147,7 @@ public ISteamInput
 
     void RunCallbacks();
     void report_device_changes();
+    void action_read(ControllerHandle_t controllerHandle);
     void move_mouse_actions();
     void click_mouse_actions();
     void release_mouse_buttons(const std::set<int> &keep);

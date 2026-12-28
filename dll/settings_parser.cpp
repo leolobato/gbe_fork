@@ -650,6 +650,7 @@ static void parse_controller_config(class Settings *settings_client)
     
     bool enabled = ini.GetBoolValue("app::controller", "steam_input", false);
     settings_client->controller_settings.enabled = enabled;
+    settings_client->controller_settings.hide_xinput = ini.GetBoolValue("app::controller", "hide_xinput", false);
     if (enabled) {
         PRINT_DEBUG("Enable SteamInput");
     }

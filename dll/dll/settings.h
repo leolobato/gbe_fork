@@ -111,6 +111,7 @@ struct Controller_Settings {
     std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_set_layers{};
     std::string controller_type_override{};
     bool enabled{};
+    bool hide_xinput{}; // no XInput state for the game from a controller whose actions it reads
 };
 
 struct Group_Clans {

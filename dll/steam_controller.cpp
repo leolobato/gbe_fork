@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "dll/steam_controller.h"
+#include "dll/xinput_guard.h"
 
 #define JOY_ID_START 10
 #define STICK_DPAD 3
@@ -769,6 +770,20 @@ Steam_Controller::~Steam_Controller()
     this->run_every_runcb->remove(&Steam_Controller::steam_run_every_runcb, this);
 }
 
+// The emulator sees the controllers as they are, whatever the game's own XInput is told.
+static void update_gamepads()
+{
+    Xinput_Guard_Own_Read own_read;
+    GamepadUpdate();
+}
+
+// The game read an action that has something bound: with hide_xinput it doesn't get that controller through XInput too.
+void Steam_Controller::action_read(ControllerHandle_t controllerHandle)
+{
+    if (!settings->controller_settings.hide_xinput) return;
+    xinput_guard_action_read(static_cast<unsigned int>(controllerHandle - 1));
+}
+
 // Init and Shutdown must be called when starting/ending use of this interface
 bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
 {
@@ -779,7 +794,7 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
     }
 
     GamepadInit();
-    GamepadUpdate();
+    update_gamepads();
 
     for (int i = 1; i < 5; ++i) {
         struct Controller_Action cont_action(i);
@@ -962,7 +977,7 @@ void Steam_Controller::RunFrame(bool bReservedValue)
     }
     PRINT_DEBUG_ENTRY();
 
-    GamepadUpdate();
+    update_gamepads();
     report_device_changes();
     move_mouse_actions();
     click_mouse_actions();
@@ -1332,6 +1347,7 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
     const std::set<int> *buttons = controller->second.button_id(digitalActionHandle);
     if (!buttons) return digitalData;
     digitalData.bActive = true;
+    if (!buttons->empty()) action_read(controllerHandle);
 
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
 
@@ -1422,6 +1438,7 @@ ControllerAnalogActionData_t Steam_Controller::GetAnalogActionData( ControllerHa
 
     const auto analog = controller->second.analog_id(analogActionHandle);
     if (!analog) return data;
+    if (!analog->first.empty()) action_read(controllerHandle);
 
     data.bActive = true;
     data.eMode = analog->second;

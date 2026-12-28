@@ -1,0 +1,8 @@
+EXPORTS
+    XInputGetState @2
+    XInputSetState @3
+    XInputGetKeystroke @8
+    fake_get_state_ex @100 NONAME
+    fake_set
+    fake_key
+    fake_rumble

@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "dll/steam_client.h"
+#include "dll/xinput_guard.h"
 #include "dll/settings_parser.h"
 #include "dll/dll.h"
 
@@ -70,6 +71,7 @@ Steam_Client::Steam_Client()
 {
     PRINT_DEBUG("start ----------");
     uint32 appid = create_localstorage_settings(&settings_client, &settings_server, &local_storage);
+    if (settings_client->controller_settings.hide_xinput) xinput_guard_install();
     local_storage->update_save_filenames(Local_Storage::remote_storage_folder);
 
     background_thread = new common_helpers::KillableWorker(
