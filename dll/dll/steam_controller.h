@@ -21,21 +21,41 @@
 #include "base.h"
 
 
+// How a stick drives a mouse action: percent of the default speed on each axis (negative inverts it).
+struct Controller_Mouse {
+    float percent_x = 100.0f;
+    float percent_y = 100.0f;
+    bool os_mouse{}; // moves the pointer itself instead of giving the game the movement
+};
+
+// An action declared without a button (or stick) has a handle and an empty set of buttons here.
 struct Controller_Map {
     std::map<ControllerDigitalActionHandle_t, std::set<int>> active_digital{};
     std::map<ControllerAnalogActionHandle_t, std::pair<std::set<int>, enum EInputSourceMode>> active_analog{};
+    std::map<ControllerAnalogActionHandle_t, Controller_Mouse> mouse{};
+
+    bool has_bindings() const;
+};
+
+// The movement of a mouse action: collected at each frame, handed over once.
+struct Controller_Mouse_Movement {
+    float pending_x{}, pending_y{}; // since the game last read the action (or not yet moved, for os_mouse)
+    float pending_seconds{};
+    float x{}, y{}; // what the game reads until the next frame
 };
 
 struct Controller_Action {
     ControllerHandle_t controller_handle{};
     struct Controller_Map active_map{};
     ControllerDigitalActionHandle_t active_set{};
+    std::map<ControllerAnalogActionHandle_t, Controller_Mouse_Movement> mouse_movement{};
 
     Controller_Action(ControllerHandle_t controller_handle);
 
     void activate_action_set(ControllerDigitalActionHandle_t active_set, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps);
-    std::set<int> button_id(ControllerDigitalActionHandle_t handle);
-    std::pair<std::set<int>, enum EInputSourceMode> analog_id(ControllerAnalogActionHandle_t handle);
+    // nullptr when the active set doesn't have the action
+    const std::set<int> *button_id(ControllerDigitalActionHandle_t handle) const;
+    const std::pair<std::set<int>, enum EInputSourceMode> *analog_id(ControllerAnalogActionHandle_t handle) const;
 };
 
 
@@ -114,11 +134,14 @@ public ISteamInput
     unsigned int reported_devices{};
     // one bit per gamepad, set once its SteamInputConfigurationLoaded_t was posted
     unsigned int reported_configs{};
+    // when mouse actions were last moved
+    std::chrono::steady_clock::time_point last_mouse_frame{};
 
     void set_handles(std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_sets);
 
     void RunCallbacks();
     void report_device_changes();
+    void move_mouse_actions();
 
     static void background_rumble(Rumble_Thread_Data *data);
     static void steam_run_every_runcb(void *object);

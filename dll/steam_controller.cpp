@@ -20,6 +20,10 @@
 #define JOY_ID_START 10
 #define STICK_DPAD 3
 #define DEADZONE_BUTTON_STICK 0.3
+// A mouse action's speed with the stick all the way at 100%, in pixels per second
+#define MOUSE_STICK_SPEED 800.0f
+// Movement older than this is dropped when the game doesn't read a mouse action
+#define MOUSE_MAX_SECONDS 0.1f
 
 
 
@@ -44,23 +48,50 @@ Controller_Action::Controller_Action(ControllerHandle_t controller_handle) {
     this->controller_handle = controller_handle;
 }
 
+bool Controller_Map::has_bindings() const
+{
+    for (const auto &digital : active_digital) {
+        if (!digital.second.empty()) return true;
+    }
+    for (const auto &analog : active_analog) {
+        if (!analog.second.first.empty()) return true;
+    }
+    return false;
+}
+
 void Controller_Action::activate_action_set(ControllerDigitalActionHandle_t active_set, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps) {
     auto map = controller_maps.find(active_set);
     if (map == controller_maps.end()) return;
+    // games may activate the same set every frame: that must not drop movement they haven't read yet
+    if (this->active_set != active_set) this->mouse_movement.clear();
     this->active_set = active_set;
     this->active_map = map->second;
 }
 
-std::set<int> Controller_Action::button_id(ControllerDigitalActionHandle_t handle) {
+const std::set<int> *Controller_Action::button_id(ControllerDigitalActionHandle_t handle) const {
     auto a = active_map.active_digital.find(handle);
-    if (a == active_map.active_digital.end()) return {};
-    return a->second;
+    if (a == active_map.active_digital.end()) return nullptr;
+    return &a->second;
 }
 
-std::pair<std::set<int>, enum EInputSourceMode> Controller_Action::analog_id(ControllerAnalogActionHandle_t handle) {
+const std::pair<std::set<int>, enum EInputSourceMode> *Controller_Action::analog_id(ControllerAnalogActionHandle_t handle) const {
     auto a = active_map.active_analog.find(handle);
-    if (a == active_map.active_analog.end()) return std::pair<std::set<int>, enum EInputSourceMode>({}, k_EInputSourceMode_None);
-    return a->second;
+    if (a == active_map.active_analog.end()) return nullptr;
+    return &a->second;
+}
+
+// "606" or "606,-303": percent of the default speed for both axes, or for x and y.
+static void parse_mouse_percent(const std::string &text, Controller_Mouse *mouse)
+{
+    const char *at = text.c_str();
+    char *end = nullptr;
+    const float x = std::strtof(at, &end);
+    if (end == at || !std::isfinite(x)) return;
+    mouse->percent_x = mouse->percent_y = x;
+    if (*end != ',') return;
+    at = end + 1;
+    const float y = std::strtof(at, &end);
+    if (end != at && std::isfinite(y)) mouse->percent_y = y;
 }
 
 
@@ -104,38 +135,45 @@ const std::map<std::string, enum EInputSourceMode> Steam_Controller::analog_inpu
     {"joystick_move", k_EInputSourceMode_JoystickMove},
     {"joystick_camera", k_EInputSourceMode_JoystickCamera},
     {"trigger", k_EInputSourceMode_Trigger},
+    {"absolute_mouse", k_EInputSourceMode_AbsoluteMouse},
+    {"os_mouse", k_EInputSourceMode_AbsoluteMouse},
 };
 
 
 void Steam_Controller::set_handles(std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_sets)
 {
     uint64 handle_num = 1;
+    // the same action has the same handle in every set
+    auto handle_of = [](std::map<std::string, uint64> &handles, const std::string &name, uint64 new_handle) {
+        return handles.emplace(name, new_handle).first->second;
+    };
+
     for (auto & set : action_sets) {
         ControllerActionSetHandle_t action_handle_num = handle_num;
         ++handle_num;
 
         action_handles[set.first] = action_handle_num;
+        // a set with nothing bound can be activated too: its actions replace the previous set's
+        Controller_Map &map = controller_maps[action_handle_num];
         for (auto & config_key : set.second) {
+            if (config_key.first.empty()) continue;
             uint64 current_handle_num = handle_num;
             ++handle_num;
 
+            // "mode" or "mode=options"
+            const std::string &mode_text = config_key.second.second;
+            const std::string mode_name = mode_text.substr(0, mode_text.find('='));
+            auto input_mode = analog_input_modes.find(mode_name);
+
+            bool recognized = false;
             for (auto & button_string : config_key.second.first) {
                 auto digital = button_strings.find(button_string);
                 if (digital != button_strings.end()) {
-                    ControllerDigitalActionHandle_t digital_handle_num = current_handle_num;
-
-                    if (digital_action_handles.find(config_key.first) == digital_action_handles.end()) {
-                        digital_action_handles[config_key.first] = digital_handle_num;
-                    } else {
-                        digital_handle_num = digital_action_handles[config_key.first];
-                    }
-
-                    controller_maps[action_handle_num].active_digital[digital_handle_num].insert(digital->second);
+                    map.active_digital[handle_of(digital_action_handles, config_key.first, current_handle_num)].insert(digital->second);
+                    recognized = true;
                 } else {
                     auto analog = analog_strings.find(button_string);
                     if (analog != analog_strings.end()) {
-                        ControllerAnalogActionHandle_t analog_handle_num = current_handle_num;
-
                         enum EInputSourceMode source_mode;
                         if (analog->second == TRIGGER_LEFT || analog->second == TRIGGER_RIGHT) {
                             source_mode = k_EInputSourceMode_Trigger;
@@ -143,25 +181,38 @@ void Steam_Controller::set_handles(std::map<std::string, std::map<std::string, s
                             source_mode = k_EInputSourceMode_JoystickMove;
                         }
 
-                        auto input_mode = analog_input_modes.find(config_key.second.second);
                         if (input_mode != analog_input_modes.end()) {
                             source_mode = input_mode->second;
                         }
 
-                        if (analog_action_handles.find(config_key.first) == analog_action_handles.end()) {
-                            analog_action_handles[config_key.first] = analog_handle_num;
-                        } else {
-                            analog_handle_num = analog_action_handles[config_key.first];
-                        }
-
-                        controller_maps[action_handle_num].active_analog[analog_handle_num].first.insert(analog->second);
-                        controller_maps[action_handle_num].active_analog[analog_handle_num].second = source_mode;
-
+                        auto &action = map.active_analog[handle_of(analog_action_handles, config_key.first, current_handle_num)];
+                        action.first.insert(analog->second);
+                        action.second = source_mode;
+                        recognized = true;
                     } else {
                         PRINT_DEBUG("Did not recognize controller button %s", button_string.c_str());
                         continue;
                     }
                 }
+            }
+
+            if (!recognized) {
+                // Declared but not bound ("Jump=" or "Look==joystick_move"). Steam gives these a handle too, and some
+                // games (Black Mesa) use no controller at all when an action they ask for has none.
+                if (input_mode != analog_input_modes.end()) {
+                    map.active_analog[handle_of(analog_action_handles, config_key.first, current_handle_num)].second = input_mode->second;
+                } else {
+                    map.active_digital[handle_of(digital_action_handles, config_key.first, current_handle_num)];
+                }
+            }
+
+            auto analog_handle = analog_action_handles.find(config_key.first);
+            if (input_mode != analog_input_modes.end() && input_mode->second == k_EInputSourceMode_AbsoluteMouse &&
+                analog_handle != analog_action_handles.end()) {
+                Controller_Mouse mouse{};
+                mouse.os_mouse = mode_name == "os_mouse";
+                if (mode_text.size() > mode_name.size()) parse_mouse_percent(mode_text.substr(mode_name.size() + 1), &mouse);
+                map.mouse[analog_handle->second] = mouse;
             }
         }
     }
@@ -719,10 +770,14 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
 
     for (int i = 1; i < 5; ++i) {
         struct Controller_Action cont_action(i);
-        //Activate the first action set.
+        //Activate the first action set that has something bound.
         //TODO: check exactly what decides which gets activated by default
-        if (action_handles.size() >= 1) {
-            cont_action.activate_action_set(action_handles.begin()->second, controller_maps);
+        auto first_set = std::find_if(action_handles.begin(), action_handles.end(), [this](const auto &set) {
+            return controller_maps[set.second].has_bindings();
+        });
+        if (first_set == action_handles.end()) first_set = action_handles.begin();
+        if (first_set != action_handles.end()) {
+            cont_action.activate_action_set(first_set->second, controller_maps);
         }
 
         controllers.insert(std::pair<ControllerHandle_t, struct Controller_Action>(i, cont_action));
@@ -893,6 +948,94 @@ void Steam_Controller::RunFrame(bool bReservedValue)
 
     GamepadUpdate();
     report_device_changes();
+    move_mouse_actions();
+}
+
+// The position of a stick or the d-pad, -1..1 on each axis, up and right positive.
+static void stick_position(GAMEPAD_DEVICE device, int source, float *x, float *y)
+{
+    *x = *y = 0;
+    const int joystick_id = source - JOY_ID_START;
+    if (joystick_id == STICK_DPAD) {
+        const int mov_y = (int)GamepadButtonDown(device, BUTTON_DPAD_UP) - (int)GamepadButtonDown(device, BUTTON_DPAD_DOWN);
+        const int mov_x = (int)GamepadButtonDown(device, BUTTON_DPAD_RIGHT) - (int)GamepadButtonDown(device, BUTTON_DPAD_LEFT);
+        if (mov_y || mov_x) {
+            const float length = 1.0f / std::sqrt(static_cast<float>(mov_x * mov_x + mov_y * mov_y));
+            *x = mov_x * length;
+            *y = mov_y * length;
+        }
+    } else {
+        GamepadStickNormXY(device, (GAMEPAD_STICK) joystick_id, x, y);
+        const float length = GamepadStickLength(device, (GAMEPAD_STICK) joystick_id);
+        *x *= length;
+        *y *= length;
+    }
+}
+
+static void move_os_mouse(int x, int y)
+{
+#if defined(__WINDOWS__)
+    // Steam moves the pointer only for the game in front
+    DWORD process = 0;
+    HWND window = GetForegroundWindow();
+    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) return;
+
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dx = x;
+    input.mi.dy = y;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE;
+    SendInput(1, &input, sizeof(input));
+#endif
+}
+
+// A mouse action gives the game movement, not a position: how far a stick moved the mouse since the game last asked,
+// by the time that passed, so the speed doesn't depend on the frame rate. Down is positive, as with a mouse.
+void Steam_Controller::move_mouse_actions()
+{
+    const auto now = std::chrono::steady_clock::now();
+    const float seconds = std::min(MOUSE_MAX_SECONDS, std::chrono::duration<float>(now - last_mouse_frame).count());
+    last_mouse_frame = now;
+
+    for (auto &controller : controllers) {
+        const GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controller.first - 1);
+        auto &action = controller.second;
+        for (const auto &mouse : action.active_map.mouse) {
+            auto &movement = action.mouse_movement[mouse.first];
+            float x = 0, y = 0;
+            const auto sources = action.analog_id(mouse.first);
+            if (sources && GamepadIsConnected(device)) {
+                for (auto source : sources->first) {
+                    if (source >= JOY_ID_START) stick_position(device, source, &x, &y);
+                    if (x || y) break;
+                }
+            }
+
+            x *= MOUSE_STICK_SPEED * mouse.second.percent_x / 100.0f * seconds;
+            y *= -MOUSE_STICK_SPEED * mouse.second.percent_y / 100.0f * seconds;
+            if (mouse.second.os_mouse) {
+                // whole pixels now, the rest later
+                movement.pending_x += x;
+                movement.pending_y += y;
+                const int whole_x = static_cast<int>(movement.pending_x);
+                const int whole_y = static_cast<int>(movement.pending_y);
+                movement.pending_x -= whole_x;
+                movement.pending_y -= whole_y;
+                if (whole_x || whole_y) move_os_mouse(whole_x, whole_y);
+                continue;
+            }
+
+            if (movement.pending_seconds + seconds > MOUSE_MAX_SECONDS) {
+                const float keep = movement.pending_seconds > 0 ? (MOUSE_MAX_SECONDS - seconds) / movement.pending_seconds : 0;
+                movement.pending_x *= keep;
+                movement.pending_y *= keep;
+                movement.pending_seconds *= keep;
+            }
+            movement.pending_x += x;
+            movement.pending_y += y;
+            movement.pending_seconds += seconds;
+        }
+    }
 }
 
 void Steam_Controller::RunFrame()
@@ -960,6 +1103,7 @@ ControllerActionSetHandle_t Steam_Controller::GetActionSetHandle( const char *ps
 void Steam_Controller::ActivateActionSet( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetHandle )
 {
     PRINT_DEBUG("%llu %llu", controllerHandle, actionSetHandle);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
     if (controllerHandle == STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS) {
         for (auto & c: controllers) {
             c.second.activate_action_set(actionSetHandle, controller_maps);
@@ -1031,6 +1175,7 @@ ControllerDigitalActionHandle_t Steam_Controller::GetDigitalActionHandle( const 
 ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( ControllerHandle_t controllerHandle, ControllerDigitalActionHandle_t digitalActionHandle )
 {
     PRINT_DEBUG("%llu %llu", controllerHandle, digitalActionHandle);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
     ControllerDigitalActionData_t digitalData;
     digitalData.bActive = false;
     digitalData.bState = false;
@@ -1038,13 +1183,14 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
     auto controller = controllers.find(controllerHandle);
     if (controller == controllers.end()) return digitalData;
 
-    std::set<int> buttons = controller->second.button_id(digitalActionHandle);
-    if (!buttons.size()) return digitalData;
+    // active: the action is in the set in use, with or without a button
+    const std::set<int> *buttons = controller->second.button_id(digitalActionHandle);
+    if (!buttons) return digitalData;
     digitalData.bActive = true;
 
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
 
-    for (auto button : buttons) {
+    for (auto button : *buttons) {
         bool pressed = false;
         if (button < BUTTON_COUNT) {
             pressed = GamepadButtonDown(device, (GAMEPAD_BUTTON)button);
@@ -1168,6 +1314,7 @@ ControllerAnalogActionHandle_t Steam_Controller::GetAnalogActionHandle( const ch
 ControllerAnalogActionData_t Steam_Controller::GetAnalogActionData( ControllerHandle_t controllerHandle, ControllerAnalogActionHandle_t analogActionHandle )
 {
     PRINT_DEBUG("%llu %llu", controllerHandle, analogActionHandle);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
 
     ControllerAnalogActionData_t data;
@@ -1178,31 +1325,30 @@ ControllerAnalogActionData_t Steam_Controller::GetAnalogActionData( ControllerHa
     auto controller = controllers.find(controllerHandle);
     if (controller == controllers.end()) return data;
 
-    auto analog = controller->second.analog_id(analogActionHandle);
-    if (!analog.first.size()) return data;
+    const auto analog = controller->second.analog_id(analogActionHandle);
+    if (!analog) return data;
 
     data.bActive = true;
-    data.eMode = analog.second;
+    data.eMode = analog->second;
 
-    for (auto a : analog.first) {
+    auto mouse = controller->second.active_map.mouse.find(analogActionHandle);
+    if (mouse != controller->second.active_map.mouse.end()) {
+        // the game gets an os_mouse action's movement from the pointer
+        if (mouse->second.os_mouse) return data;
+        auto &movement = controller->second.mouse_movement[analogActionHandle];
+        if (movement.pending_seconds > 0) {
+            movement.x = movement.pending_x;
+            movement.y = movement.pending_y;
+            movement.pending_x = movement.pending_y = movement.pending_seconds = 0;
+        }
+        data.x = movement.x;
+        data.y = movement.y;
+        return data;
+    }
+
+    for (auto a : analog->first) {
         if (a >= JOY_ID_START) {
-            int joystick_id = a - JOY_ID_START;
-            if (joystick_id == STICK_DPAD) {
-                int mov_y = (int)GamepadButtonDown(device, BUTTON_DPAD_UP) - (int)GamepadButtonDown(device, BUTTON_DPAD_DOWN);
-                int mov_x = (int)GamepadButtonDown(device, BUTTON_DPAD_RIGHT) - (int)GamepadButtonDown(device, BUTTON_DPAD_LEFT);
-                if (mov_y || mov_x) {
-                    data.x = static_cast<float>(mov_x);
-                    data.y = static_cast<float>(mov_y);
-                    float length = 1.0f / std::sqrt(data.x * data.x + data.y * data.y);
-                    data.x = data.x * length;
-                    data.y = data.y * length;
-                }
-            } else {
-                GamepadStickNormXY(device, (GAMEPAD_STICK) joystick_id, &data.x, &data.y);
-                float length = GamepadStickLength(device, (GAMEPAD_STICK) joystick_id);
-                data.x = data.x * length;
-                data.y = data.y * length;
-            }
+            stick_position(device, a, &data.x, &data.y);
         } else {
             data.x = GamepadTriggerLength(device, (GAMEPAD_TRIGGER) a);
         }

@@ -312,6 +312,13 @@ In the action set txt files the format is:
 Actions can be bound to more than one button by separating the buttons with, like this:  
 `ACTION_NAME=A,B`
 
+An action set or action the game asks for but nothing is bound to can be declared, so the game gets a handle for it, as it does from Steam:  
+`ACTION_NAME=` for a digital action, `ACTION_NAME==input source mode` for an analog one, and an empty file for an action set.  
+
+The input source mode `absolute_mouse` makes a joystick give the game mouse movement. `os_mouse` moves the mouse pointer instead (Windows only).  
+Both take the speed in percent, for both axes or for x and y, and a negative one inverts the axis:  
+`Camera=RJOY=absolute_mouse=150` or `Camera=RJOY=absolute_mouse=150,-100`
+
 You can use the command line tool `generate_emu_config` to generate a config file.  
 Or if you want to configure a game yourself, find the `vdf` file for `xbox360` or `xbox one` controller of the game and use the tool `parse_controller_vdf`, you should be able to figure things out.  
 
