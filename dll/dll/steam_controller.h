@@ -50,7 +50,7 @@ struct Controller_Action {
     struct Controller_Map active_map{};
     ControllerDigitalActionHandle_t active_set{};
     std::map<ControllerAnalogActionHandle_t, Controller_Mouse_Movement> mouse_movement{};
-    std::set<int> mouse_buttons_down{}; // sent as pressed, and not yet released
+    std::set<int> mouse_buttons_down{}; // the mouse buttons this controller holds
     std::set<ControllerDigitalActionHandle_t> mouse_buttons_held{}; // as of the last frame
     ControllerDigitalActionHandle_t mouse_buttons_set{}; // the set in use then
 
@@ -138,6 +138,8 @@ public ISteamInput
     unsigned int reported_devices{};
     // one bit per gamepad, set once its SteamInputConfigurationLoaded_t was posted
     unsigned int reported_configs{};
+    // sent as pressed and not yet released: the controllers share one mouse
+    std::set<int> mouse_buttons_down{};
     // when mouse actions were last moved
     std::chrono::steady_clock::time_point last_mouse_frame{};
 
@@ -147,6 +149,7 @@ public ISteamInput
     void report_device_changes();
     void move_mouse_actions();
     void click_mouse_actions();
+    void release_mouse_buttons(const std::set<int> &keep);
 
     static void background_rumble(Rumble_Thread_Data *data);
     static void steam_run_every_runcb(void *object);

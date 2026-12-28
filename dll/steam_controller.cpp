@@ -824,6 +824,9 @@ bool Steam_Controller::Shutdown()
         return true;
     }
 
+    release_mouse_buttons({});
+    mouse_buttons_down.clear();
+    last_mouse_frame = {};
     controllers = std::map<ControllerHandle_t, struct Controller_Action>();
     rumble_thread_data->rumble_mutex.lock();
     rumble_thread_data->kill_rumble_thread = true;
@@ -1052,7 +1055,8 @@ static bool game_in_front()
 #endif
 }
 
-static void click_os_mouse(int button, bool down)
+// Whether the click was sent.
+static bool click_os_mouse(int button, bool down)
 {
 #if defined(__WINDOWS__)
     static const DWORD flags[][2] = {
@@ -1063,7 +1067,9 @@ static void click_os_mouse(int button, bool down)
     INPUT input{};
     input.type = INPUT_MOUSE;
     input.mi.dwFlags = flags[button][down];
-    SendInput(1, &input, sizeof(input));
+    return SendInput(1, &input, sizeof(input)) == 1;
+#else
+    return false;
 #endif
 }
 
@@ -1086,7 +1092,8 @@ static void move_os_mouse(int x, int y)
 void Steam_Controller::move_mouse_actions()
 {
     const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::min(MOUSE_MAX_SECONDS, std::chrono::duration<float>(now - last_mouse_frame).count());
+    const bool first = last_mouse_frame == std::chrono::steady_clock::time_point{};
+    const float seconds = first ? 0 : std::min(MOUSE_MAX_SECONDS, std::chrono::duration<float>(now - last_mouse_frame).count());
     last_mouse_frame = now;
 
     for (auto &controller : controllers) {
@@ -1130,10 +1137,24 @@ void Steam_Controller::move_mouse_actions()
     }
 }
 
-// The buttons that click. A button already held when its action set comes into use doesn't click until it is pressed
-// again, and a click ends with the set that made it.
+// Releases the mouse buttons no controller holds any more. One that couldn't be released is tried again.
+void Steam_Controller::release_mouse_buttons(const std::set<int> &keep)
+{
+    for (auto down = mouse_buttons_down.begin(); down != mouse_buttons_down.end();) {
+        if (!keep.count(*down) && click_os_mouse(*down, false)) {
+            down = mouse_buttons_down.erase(down);
+        } else {
+            ++down;
+        }
+    }
+}
+
+// The buttons that click. A button already held when its action set comes into use, or when the game comes to the front,
+// doesn't click until it is pressed again. A click ends with the set that made it, and when the game leaves the front.
 void Steam_Controller::click_mouse_actions()
 {
+    const bool in_front = game_in_front();
+    std::set<int> keep{};
     for (auto &controller : controllers) {
         const GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controller.first - 1);
         auto &action = controller.second;
@@ -1141,31 +1162,23 @@ void Steam_Controller::click_mouse_actions()
         action.mouse_buttons_set = action.active_set;
 
         std::set<ControllerDigitalActionHandle_t> held{};
-        std::set<int> keep{};
+        std::set<int> down{};
         for (const auto &click : action.active_map.mouse_buttons) {
             const auto buttons = action.button_id(click.first);
             if (!buttons || !GamepadIsConnected(device) || !buttons_pressed(device, *buttons)) continue;
 
             held.insert(click.first);
-            if (new_set) continue;
-            if (action.mouse_buttons_down.count(click.second)) {
-                keep.insert(click.second);
-            } else if (!action.mouse_buttons_held.count(click.first) && game_in_front()) {
-                click_os_mouse(click.second, true);
-                action.mouse_buttons_down.insert(click.second);
-                keep.insert(click.second);
-            }
+            if (new_set || !in_front) continue;
+            if (action.mouse_buttons_down.count(click.second) || !action.mouse_buttons_held.count(click.first)) down.insert(click.second);
         }
-
-        for (auto down = action.mouse_buttons_down.begin(); down != action.mouse_buttons_down.end();) {
-            if (keep.count(*down)) {
-                ++down;
-            } else {
-                click_os_mouse(*down, false);
-                down = action.mouse_buttons_down.erase(down);
-            }
-        }
+        keep.insert(down.begin(), down.end());
+        action.mouse_buttons_down = std::move(down);
         action.mouse_buttons_held = std::move(held);
+    }
+
+    release_mouse_buttons(keep);
+    for (const int button : keep) {
+        if (!mouse_buttons_down.count(button) && click_os_mouse(button, true)) mouse_buttons_down.insert(button);
     }
 }
 
@@ -1251,6 +1264,7 @@ ControllerActionSetHandle_t Steam_Controller::GetCurrentActionSet( ControllerHan
 {
     //TODO: should return zero if no action set specifically activated with ActivateActionSet
     PRINT_DEBUG("%llu", controllerHandle);
+    std::lock_guard<std::recursive_mutex> lock(global_mutex);
     auto controller = controllers.find(controllerHandle);
     if (controller == controllers.end()) return 0;
 
