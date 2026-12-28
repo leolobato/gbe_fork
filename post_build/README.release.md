@@ -319,6 +319,9 @@ The input source mode `absolute_mouse` makes a joystick give the game mouse move
 Both take the speed in percent, for both axes or for x and y, and a negative one inverts the axis:  
 `Camera=RJOY=absolute_mouse=150` or `Camera=RJOY=absolute_mouse=150,-100`
 
+A button can click the mouse too (Windows only), with `mouse_left`, `mouse_right` or `mouse_middle` after it:  
+`Click=DRTRIGGER=mouse_left`
+
 You can use the command line tool `generate_emu_config` to generate a config file.  
 Or if you want to configure a game yourself, find the `vdf` file for `xbox360` or `xbox one` controller of the game and use the tool `parse_controller_vdf`, you should be able to figure things out.  
 

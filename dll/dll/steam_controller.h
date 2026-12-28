@@ -33,6 +33,7 @@ struct Controller_Map {
     std::map<ControllerDigitalActionHandle_t, std::set<int>> active_digital{};
     std::map<ControllerAnalogActionHandle_t, std::pair<std::set<int>, enum EInputSourceMode>> active_analog{};
     std::map<ControllerAnalogActionHandle_t, Controller_Mouse> mouse{};
+    std::map<ControllerDigitalActionHandle_t, int> mouse_buttons{}; // buttons that click: 0 left, 1 right, 2 middle
 
     bool has_bindings() const;
 };
@@ -49,6 +50,9 @@ struct Controller_Action {
     struct Controller_Map active_map{};
     ControllerDigitalActionHandle_t active_set{};
     std::map<ControllerAnalogActionHandle_t, Controller_Mouse_Movement> mouse_movement{};
+    std::set<int> mouse_buttons_down{}; // sent as pressed, and not yet released
+    std::set<ControllerDigitalActionHandle_t> mouse_buttons_held{}; // as of the last frame
+    ControllerDigitalActionHandle_t mouse_buttons_set{}; // the set in use then
 
     Controller_Action(ControllerHandle_t controller_handle);
 
@@ -142,6 +146,7 @@ public ISteamInput
     void RunCallbacks();
     void report_device_changes();
     void move_mouse_actions();
+    void click_mouse_actions();
 
     static void background_rumble(Rumble_Thread_Data *data);
     static void steam_run_every_runcb(void *object);

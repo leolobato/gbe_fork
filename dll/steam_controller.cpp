@@ -139,6 +139,13 @@ const std::map<std::string, enum EInputSourceMode> Steam_Controller::analog_inpu
     {"os_mouse", k_EInputSourceMode_AbsoluteMouse},
 };
 
+// for digital actions: the button clicks the mouse
+static const std::map<std::string, int> mouse_button_modes = {
+    {"mouse_left", 0},
+    {"mouse_right", 1},
+    {"mouse_middle", 2},
+};
+
 
 void Steam_Controller::set_handles(std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_sets)
 {
@@ -204,6 +211,12 @@ void Steam_Controller::set_handles(std::map<std::string, std::map<std::string, s
                 } else {
                     map.active_digital[handle_of(digital_action_handles, config_key.first, current_handle_num)];
                 }
+            }
+
+            const auto click = mouse_button_modes.find(mode_name);
+            const auto digital_handle = digital_action_handles.find(config_key.first);
+            if (click != mouse_button_modes.end() && digital_handle != digital_action_handles.end()) {
+                map.mouse_buttons[digital_handle->second] = click->second;
             }
 
             auto analog_handle = analog_action_handles.find(config_key.first);
@@ -949,6 +962,61 @@ void Steam_Controller::RunFrame(bool bReservedValue)
     GamepadUpdate();
     report_device_changes();
     move_mouse_actions();
+    click_mouse_actions();
+}
+
+// Whether any of the buttons is pressed: a gamepad button, or a trigger or stick used as one.
+static bool buttons_pressed(GAMEPAD_DEVICE device, const std::set<int> &buttons)
+{
+    for (auto button : buttons) {
+        bool pressed = false;
+        if (button < BUTTON_COUNT) {
+            pressed = GamepadButtonDown(device, (GAMEPAD_BUTTON)button);
+        } else {
+            switch (button) {
+                case BUTTON_LTRIGGER:
+                    pressed = GamepadTriggerLength(device, TRIGGER_LEFT) > 0.8;
+                    break;
+                case BUTTON_RTRIGGER:
+                    pressed = GamepadTriggerLength(device, TRIGGER_RIGHT) > 0.8;
+                    break;
+                case BUTTON_STICK_LEFT_UP:
+                case BUTTON_STICK_LEFT_DOWN:
+                case BUTTON_STICK_LEFT_LEFT:
+                case BUTTON_STICK_LEFT_RIGHT: {
+                    float x = 0, y = 0, len = GamepadStickLength(device, STICK_LEFT);
+                    GamepadStickNormXY(device, STICK_LEFT, &x, &y);
+                    x *= len;
+                    y *= len;
+                    if (button == BUTTON_STICK_LEFT_UP) pressed = y > DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_LEFT_DOWN) pressed = y < -DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_LEFT_RIGHT) pressed = x > DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_LEFT_LEFT) pressed = x < -DEADZONE_BUTTON_STICK;
+                    break;
+                }
+                case BUTTON_STICK_RIGHT_UP:
+                case BUTTON_STICK_RIGHT_DOWN:
+                case BUTTON_STICK_RIGHT_LEFT:
+                case BUTTON_STICK_RIGHT_RIGHT: {
+                    float x = 0, y = 0, len = GamepadStickLength(device, STICK_RIGHT);
+                    GamepadStickNormXY(device, STICK_RIGHT, &x, &y);
+                    x *= len;
+                    y *= len;
+                    if (button == BUTTON_STICK_RIGHT_UP) pressed = y > DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_RIGHT_DOWN) pressed = y < -DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_RIGHT_RIGHT) pressed = x > DEADZONE_BUTTON_STICK;
+                    if (button == BUTTON_STICK_RIGHT_LEFT) pressed = x < -DEADZONE_BUTTON_STICK;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        if (pressed) return true;
+    }
+
+    return false;
 }
 
 // The position of a stick or the d-pad, -1..1 on each axis, up and right positive.
@@ -972,13 +1040,37 @@ static void stick_position(GAMEPAD_DEVICE device, int source, float *x, float *y
     }
 }
 
+// Steam moves the pointer and clicks only for the game in front.
+static bool game_in_front()
+{
+#if defined(__WINDOWS__)
+    DWORD process = 0;
+    HWND window = GetForegroundWindow();
+    return window && GetWindowThreadProcessId(window, &process) && process == GetCurrentProcessId();
+#else
+    return false;
+#endif
+}
+
+static void click_os_mouse(int button, bool down)
+{
+#if defined(__WINDOWS__)
+    static const DWORD flags[][2] = {
+        {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_LEFTDOWN},
+        {MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_RIGHTDOWN},
+        {MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MIDDLEDOWN},
+    };
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = flags[button][down];
+    SendInput(1, &input, sizeof(input));
+#endif
+}
+
 static void move_os_mouse(int x, int y)
 {
 #if defined(__WINDOWS__)
-    // Steam moves the pointer only for the game in front
-    DWORD process = 0;
-    HWND window = GetForegroundWindow();
-    if (!window || !GetWindowThreadProcessId(window, &process) || process != GetCurrentProcessId()) return;
+    if (!game_in_front()) return;
 
     INPUT input{};
     input.type = INPUT_MOUSE;
@@ -1035,6 +1127,45 @@ void Steam_Controller::move_mouse_actions()
             movement.pending_y += y;
             movement.pending_seconds += seconds;
         }
+    }
+}
+
+// The buttons that click. A button already held when its action set comes into use doesn't click until it is pressed
+// again, and a click ends with the set that made it.
+void Steam_Controller::click_mouse_actions()
+{
+    for (auto &controller : controllers) {
+        const GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controller.first - 1);
+        auto &action = controller.second;
+        const bool new_set = action.mouse_buttons_set != action.active_set;
+        action.mouse_buttons_set = action.active_set;
+
+        std::set<ControllerDigitalActionHandle_t> held{};
+        std::set<int> keep{};
+        for (const auto &click : action.active_map.mouse_buttons) {
+            const auto buttons = action.button_id(click.first);
+            if (!buttons || !GamepadIsConnected(device) || !buttons_pressed(device, *buttons)) continue;
+
+            held.insert(click.first);
+            if (new_set) continue;
+            if (action.mouse_buttons_down.count(click.second)) {
+                keep.insert(click.second);
+            } else if (!action.mouse_buttons_held.count(click.first) && game_in_front()) {
+                click_os_mouse(click.second, true);
+                action.mouse_buttons_down.insert(click.second);
+                keep.insert(click.second);
+            }
+        }
+
+        for (auto down = action.mouse_buttons_down.begin(); down != action.mouse_buttons_down.end();) {
+            if (keep.count(*down)) {
+                ++down;
+            } else {
+                click_os_mouse(*down, false);
+                down = action.mouse_buttons_down.erase(down);
+            }
+        }
+        action.mouse_buttons_held = std::move(held);
     }
 }
 
@@ -1190,57 +1321,7 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
 
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
 
-    for (auto button : *buttons) {
-        bool pressed = false;
-        if (button < BUTTON_COUNT) {
-            pressed = GamepadButtonDown(device, (GAMEPAD_BUTTON)button);
-        } else {
-            switch (button) {
-                case BUTTON_LTRIGGER:
-                    pressed = GamepadTriggerLength(device, TRIGGER_LEFT) > 0.8;
-                    break;
-                case BUTTON_RTRIGGER:
-                    pressed = GamepadTriggerLength(device, TRIGGER_RIGHT) > 0.8;
-                    break;
-                case BUTTON_STICK_LEFT_UP:
-                case BUTTON_STICK_LEFT_DOWN:
-                case BUTTON_STICK_LEFT_LEFT:
-                case BUTTON_STICK_LEFT_RIGHT: {
-                    float x = 0, y = 0, len = GamepadStickLength(device, STICK_LEFT);
-                    GamepadStickNormXY(device, STICK_LEFT, &x, &y);
-                    x *= len;
-                    y *= len;
-                    if (button == BUTTON_STICK_LEFT_UP) pressed = y > DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_LEFT_DOWN) pressed = y < -DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_LEFT_RIGHT) pressed = x > DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_LEFT_LEFT) pressed = x < -DEADZONE_BUTTON_STICK;
-                    break;
-                }
-                case BUTTON_STICK_RIGHT_UP:
-                case BUTTON_STICK_RIGHT_DOWN:
-                case BUTTON_STICK_RIGHT_LEFT:
-                case BUTTON_STICK_RIGHT_RIGHT: {
-                    float x = 0, y = 0, len = GamepadStickLength(device, STICK_RIGHT);
-                    GamepadStickNormXY(device, STICK_RIGHT, &x, &y);
-                    x *= len;
-                    y *= len;
-                    if (button == BUTTON_STICK_RIGHT_UP) pressed = y > DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_RIGHT_DOWN) pressed = y < -DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_RIGHT_RIGHT) pressed = x > DEADZONE_BUTTON_STICK;
-                    if (button == BUTTON_STICK_RIGHT_LEFT) pressed = x < -DEADZONE_BUTTON_STICK;
-                    break;
-                }
-                default:
-                    break;
-            }
-        }
-
-        if (pressed) {
-            digitalData.bState = true;
-            break;
-        }
-    }
-
+    digitalData.bState = buttons_pressed(device, *buttons);
     return digitalData;
 }
 
